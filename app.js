@@ -295,6 +295,7 @@ const HALOTEL_PURCHASE_TIERS = Object.freeze({
     {totalMb:14780,buyPrice:30000},{totalMb:24600,buyPrice:50000}
   ]
 });
+const PERSONAL_MB_RESERVE = 160;
 function halotelBundlePrice(gb){return HALOTEL_BUNDLE_PRICES[Number(gb)]??null}
 function purchaseTiersFor(type){return HALOTEL_PURCHASE_TIERS[type]||[]}
 function legacyCostPerMb(type){const tiers=purchaseTiersFor(type);const mb=tiers.reduce((sum,t)=>sum+t.totalMb,0),cost=tiers.reduce((sum,t)=>sum+t.buyPrice,0);return mb?cost/mb:0}
@@ -443,9 +444,8 @@ async function saveDocToFirestore(docName,items){
 function dataDocRef(name){return fbDb.collection('bandoManager').doc(BUSINESS_ID).collection('data').doc(name)}
 function txItems(snap,fallback){if(!snap.exists)return fallback;const d=snap.data();return d.items!==undefined?d.items:fallback}
 function txWriteItems(tx,name,items){_docShadow[name]=cloneDocValue(items);tx.set(dataDocRef(name),{items,updatedAt:new Date().toISOString()})}
-function protectedMbLeft(b){return Math.max(0,(Number(b.protectedMb)||0)-(Number(b.personalUsedMb)||0))}
-function txFifoCost(lines,bandos,lineId,type,mb){const active=bandos.filter(b=>b.lineId===lineId&&b.type===type&&b.active!==false&&bandoMbLeft(b)>0),line=lines.find(l=>l.id===lineId),real=line?(type==='week'?(line.mbWeek||0):(line.mbMonth||0)):0,protectedLeft=bandos.filter(b=>b.lineId===lineId&&b.type===type&&b.active!==false).reduce((n,b)=>n+protectedMbLeft(b),0),saleableReal=Math.max(0,real-protectedLeft);if(mb>saleableReal||!line)return null;let left=mb,cost=0;const usedBandos=[];for(const b of active){if(left<=0)break;const take=Math.min(left,bandoMbLeft(b));cost+=(take/(b.totalMb||1))*(Number(b.buyPrice)||0);usedBandos.push({bandoId:b.id,mbUsed:take});left-=take}const fifoLeft=active.reduce((n,b)=>n+bandoMbLeft(b),0),legacyAvailable=Math.max(0,saleableReal-fifoLeft);if(left>legacyAvailable+0.5)return null;if(left>0.5){cost+=left*legacyCostPerMb(type);left=0}return{totalCost:Math.round(cost),usedBandos}}
-function txApplyFifo(lines,bandos,lineId,type,mb,used){for(const u of used){const b=bandos.find(x=>x.id===u.bandoId);if(b){b.usedMb=(b.usedMb||0)+u.mbUsed;if(bandoMbLeft(b)<=0.5&&protectedMbLeft(b)<=0.5)b.active=false}}const l=lines.find(x=>x.id===lineId);if(!l)throw new Error('Laini haipo tena.');if(type==='week')l.mbWeek=Math.max(0,(l.mbWeek||0)-mb);else l.mbMonth=Math.max(0,(l.mbMonth||0)-mb)}
+function txFifoCost(lines,bandos,lineId,type,mb){const line=lines.find(l=>l.id===lineId),real=line?(type==='week'?(line.mbWeek||0):(line.mbMonth||0)):0,reserve=line&&!lineDoubleStatus(line,type)?Math.min(PERSONAL_MB_RESERVE,Math.max(0,real)):0,saleableReal=Math.max(0,real-reserve),active=bandos.filter(b=>b.lineId===lineId&&b.type===type&&b.active!==false&&bandoMbLeft(b)>0);if(mb>saleableReal+0.001||!line)return null;let left=mb,cost=0;const usedBandos=[];for(const b of active){if(left<=0)break;const take=Math.min(left,bandoMbLeft(b));cost+=(take/(b.totalMb||1))*(Number(b.buyPrice)||0);usedBandos.push({bandoId:b.id,mbUsed:take});left-=take}const fifoLeft=active.reduce((n,b)=>n+bandoMbLeft(b),0),legacyAvailable=Math.max(0,saleableReal-fifoLeft);if(left>legacyAvailable+0.5)return null;if(left>0.5){cost+=left*legacyCostPerMb(type);left=0}return{totalCost:Math.round(cost),usedBandos}}
+function txApplyFifo(lines,bandos,lineId,type,mb,used){for(const u of used){const b=bandos.find(x=>x.id===u.bandoId);if(b){b.usedMb=(b.usedMb||0)+u.mbUsed;if(bandoMbLeft(b)<=0.5)b.active=false}}const l=lines.find(x=>x.id===lineId);if(!l)throw new Error('Laini haipo tena.');if(type==='week')l.mbWeek=Math.max(0,(l.mbWeek||0)-mb);else l.mbMonth=Math.max(0,(l.mbMonth||0)-mb)}
 function txIncrementSlot(slots,lineId,type){const today=todayStr();let s=slots.find(x=>x.lineId===lineId&&x.date===today);if(!s){s={lineId,date:today,weekUsed:0,monthUsed:0};slots.push(s)}const k=type==='week'?'weekUsed':'monthUsed',max=type==='week'?MAX_WEEK:MAX_MONTH;if((s[k]||0)>=max)throw new Error(`Slots za ${type==='week'?'Wiki':'Mwezi'} zimekwisha leo.`);s[k]=(s[k]||0)+1}
 function txDecrementSlot(slots,lineId,type){const s=slots.find(x=>x.lineId===lineId&&x.date===todayStr());if(s){const k=type==='week'?'weekUsed':'monthUsed';s[k]=Math.max(0,(s[k]||0)-1)}}
 
@@ -649,6 +649,7 @@ function resetLineMb(lineId){
     const idx = lines.findIndex(l=>l.id===lineId);
     lines[idx].mbWeek  = 0;
     lines[idx].mbMonth = 0;
+    lines[idx].doubleWeek=false;lines[idx].doubleMonth=false;
     saveLines(lines);
     closeModal('modalConfirm');
     showToast(`✓ MB za ${line.name} zimewekwa 0`,'success');
@@ -663,7 +664,7 @@ function resetAllMb(){
   document.getElementById('confirmMessage').textContent =
     `Reset MB za laini ZOTE (${lines.length}) kuwa 0? Hii haitabadilisha mauzo au faida zilizohifadhiwa.`;
   document.getElementById('confirmBtn').onclick = ()=>{
-    const updated = lines.map(l=>({...l, mbWeek:0, mbMonth:0}));
+    const updated = lines.map(l=>({...l, mbWeek:0, mbMonth:0,doubleWeek:false,doubleMonth:false}));
     saveLines(updated);
     closeModal('modalConfirm');
     showToast(`✓ MB za laini zote ${lines.length} zimewekwa 0`,'success');
@@ -720,6 +721,8 @@ function saveLine(){
   const device  = document.getElementById('lineDevice').value;
   const simNo   = document.getElementById('lineSimNo').value;
   const owner   = _lineOwner;
+  const doubleWeek=!!document.getElementById('lineDoubleWeek')?.checked;
+  const doubleMonth=!!document.getElementById('lineDoubleMonth')?.checked;
 
   if(!name)  return showToast('Ingiza jina la laini','error');
   if(!phone) return showToast('Ingiza nambari ya simu','error');
@@ -736,6 +739,8 @@ function saveLine(){
       lines[idx].device  = device;
       lines[idx].simNo   = simNo;
       lines[idx].owner   = owner;
+      lines[idx].doubleWeek=doubleWeek;
+      lines[idx].doubleMonth=doubleMonth;
       if(mbWeek  !== '') lines[idx].mbWeek  = parseFloat(mbWeek)||0;
       if(mbMonth !== '') lines[idx].mbMonth = parseFloat(mbMonth)||0;
     }
@@ -746,6 +751,7 @@ function saveLine(){
       balance: 0,
       mbWeek:  parseFloat(mbWeek)||0,
       mbMonth: parseFloat(mbMonth)||0,
+      doubleWeek,doubleMonth,
       regDate, expDate, device, simNo, owner
     });
     showToast('Laini mpya imeongezwa ✓','success');
@@ -776,6 +782,8 @@ function editLine(lineId){
   // MB
   document.getElementById('lineMbWeek').value  = line.mbWeek  || 0;
   document.getElementById('lineMbMonth').value = line.mbMonth || 0;
+  document.getElementById('lineDoubleWeek').checked=lineDoubleStatus(line,'week');
+  document.getElementById('lineDoubleMonth').checked=lineDoubleStatus(line,'month');
   openModal('modalAddLine');
 }
 
@@ -800,33 +808,26 @@ function lineDoubleStatus(line,type,bandos=getBandos()){
   const latest=(bandos||[]).filter(b=>b.lineId===line?.id&&b.type===type&&!b.doubleOf).sort((a,b)=>new Date(b.date)-new Date(a.date))[0];
   return latest?.doubleStatus==='confirmed';
 }
-function findAwaitingDouble(lineId,type,bandos=getBandos()){
-  return (bandos||[]).filter(b=>b.lineId===lineId&&b.type===type&&!b.doubleOf&&b.doubleStatus==='awaiting_confirmation')
-    .sort((a,b)=>new Date(b.date)-new Date(a.date))[0]||null;
+async function toggleLineDoubleStatus(lineId,type,button){
+  if(button)button.disabled=true;
+  try{await fbDb.runTransaction(async tx=>{const [lineSnap,bandoSnap]=await Promise.all([tx.get(dataDocRef('lines')),tx.get(dataDocRef('bandos'))]),lines=txItems(lineSnap,[]),bandos=txItems(bandoSnap,[]),line=lines.find(x=>x.id===lineId);if(!line)throw new Error('Laini haipo tena.');const key=type==='week'?'doubleWeek':'doubleMonth';line[key]=!lineDoubleStatus(line,type,bandos);txWriteItems(tx,'lines',lines);_cache.lines=lines});renderAll();showToast('Hali ya double imebadilishwa; MB hazijaongezwa.','success')}
+  catch(e){await initFirebase();showToast('Hali ya double haikubadilishwa: '+(e.message||'hitilafu'),'error')}
+  finally{if(button&&button.isConnected)button.disabled=false}
 }
-function handleLineDouble(lineId,type){
-  const pending=findAwaitingDouble(lineId,type);
-  if(!pending){
-    const doubled=lineDoubleStatus(getLines().find(l=>l.id===lineId),type);
-    showToast(doubled?'Double hii imeshathibitishwa kwa mzunguko huu.':'Kamilisha kwanza matumizi ya 150 MB za binafsi kwenye bando la '+(type==='week'?'wiki':'mwezi')+'.','warning');
-    return;
-  }
-  confirmDouble(pending.id);
-}
+function handleLineDouble(lineId,type,button){toggleLineDoubleStatus(lineId,type,button)}
 
 function getActiveBandos(lineId){
   return getBandos()
     .filter(b=>b.lineId===lineId && b.active)
     .sort((a,b)=>new Date(a.date)-new Date(b.date));
 }
-function bandoMbLeft(b){ return Math.max(0, Number(b.totalMb||0)-(Number(b.usedMb)||0)-(Number(b.protectedMb)||0)); }
+function bandoMbLeft(b){ return Math.max(0, Number(b.totalMb||0)-(Number(b.usedMb)||0)); }
 function lineMbAvailable(lineId,type){
-  // Salio la kuuza: toa kwanza 150 MB ambazo bado zimetengwa kwa matumizi binafsi.
   const line = getLines().find(l=>l.id===lineId);
   if(!line) return 0;
-  const total=type==='week' ? (line.mbWeek||0) : (line.mbMonth||0);
-  const protectedLeft=getActiveBandos(lineId).filter(b=>b.type===type).reduce((n,b)=>n+protectedMbLeft(b),0);
-  return Math.max(0,total-protectedLeft);
+  const total=Number(type==='week' ? line.mbWeek : line.mbMonth)||0;
+  const reserve=lineDoubleStatus(line,type)?0:Math.min(PERSONAL_MB_RESERVE,total);
+  return Math.max(0,total-reserve);
 }
 
 let currentBandoType='week';
@@ -843,40 +844,24 @@ function updateBandoPreview(){
   const list=document.getElementById('bandoQueueList');
   if(!lineId||!prev||!list){if(prev)prev.style.display='none';return;}
   const bandos=getActiveBandos(lineId);
-  if(!bandos.length){prev.style.display='none';return;}
   prev.style.display='block';
+  const line=getLines().find(x=>x.id===lineId),weekReserve=line&&!lineDoubleStatus(line,'week'),monthReserve=line&&!lineDoubleStatus(line,'month');
   list.innerHTML=bandos.map((b,i)=>{
-    const left=bandoMbLeft(b),personalLeft=protectedMbLeft(b);
+    const left=bandoMbLeft(b);
     const pct=((left/b.totalMb)*100).toFixed(0);
     const col=pct>50?'var(--accent)':pct>20?'var(--warning)':'var(--danger)';
-    const cycle=b.doubleStatus==='awaiting_confirmation'
-      ? `<div style="margin-top:.5rem;color:var(--warning)">⚠️ 150 MB zimetumika. Subiri mtandao utoe bando la double, kisha thibitisha hapa.</div><button class="btn btn-success btn-sm" style="margin-top:.45rem" onclick="confirmDouble('${b.id}')">✓ THIBITISHA DOUBLE</button>`
-      : (personalLeft>0 && b.protectedMb ? `<div style="margin-top:.5rem;color:var(--text2)">🔒 Matumizi binafsi yamebaki: <b>${fmtMB(personalLeft)}</b></div><button class="btn btn-ghost btn-sm" style="margin-top:.45rem" onclick="recordPersonalUse('${b.id}')">Rekodi MB nilizotumia</button>` : '');
     return`<div style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:.6rem .85rem;margin-bottom:.4rem;font-size:.82rem">
-      <div style="display:flex;justify-content:space-between;margin-bottom:.3rem"><span style="font-weight:600">#${i+1} ${b.type==='week'?'Wiki':'Mwezi'}</span><span style="color:${col};font-weight:700">${fmtMB(left)} za kuuza</span></div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:.3rem"><span style="font-weight:600">#${i+1} ${b.type==='week'?'Wiki':'Mwezi'}</span><span style="color:${col};font-weight:700">${fmtMB(left)} kwenye loti</span></div>
       <div style="height:4px;background:var(--border);border-radius:2px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${col};border-radius:2px"></div></div>
-      <div style="color:var(--text3);margin-top:.2rem">${fmtDateTime(b.date)} · Gharama: ${fmt(b.buyPrice)}</div>${cycle}
+      <div style="color:var(--text3);margin-top:.2rem">${fmtDateTime(b.date)} · Gharama: ${fmt(b.buyPrice)}</div>
     </div>`;
   }).join('');
-}
-
-async function recordPersonalUse(bandoId){
-  const raw=prompt('Umetumia MB ngapi kutoka kwenye 150 MB zako binafsi?');
-  if(raw===null)return;const amount=Number(raw);if(!Number.isFinite(amount)||amount<=0)return showToast('Weka kiasi sahihi cha MB.','error');
-  try{let freshLineId=null;await fbDb.runTransaction(async tx=>{const names=['lines','bandos'],snaps=await Promise.all(names.map(n=>tx.get(dataDocRef(n)))),lines=txItems(snaps[0],[]),bandos=txItems(snaps[1],[]),b=bandos.find(x=>x.id===bandoId);if(!b)throw new Error('Rekodi ya bando haipo.');const left=protectedMbLeft(b);if(left<=0)throw new Error('150 MB za binafsi zimekwisha.');if(amount>left+0.001)throw new Error(`Umebaki na ${fmtMB(left)} tu.`);const line=lines.find(x=>x.id===b.lineId);if(!line)throw new Error('Laini haipo.');b.personalUsedMb=(Number(b.personalUsedMb)||0)+amount;if(b.type==='week')line.mbWeek=Math.max(0,(line.mbWeek||0)-amount);else line.mbMonth=Math.max(0,(line.mbMonth||0)-amount);if(protectedMbLeft(b)<=0.001)b.doubleStatus='awaiting_confirmation';txWriteItems(tx,'lines',lines);txWriteItems(tx,'bandos',bandos);_cache.lines=lines;_cache.bandos=bandos;freshLineId=b.lineId});
-    showToast('Matumizi binafsi yamehifadhiwa.','success');updateBandoPreview();renderAll();renderCycleStats();
-  }catch(e){await initFirebase();showToast('Haikuweza kurekodi matumizi: '+e.message,'error')}
-}
-async function confirmDouble(bandoId){
-  if(!confirm('Umethibitisha kutoka kwenye mtandao kuwa umepewa MB mpya za double? Mfumo utaongeza kiasi sawa na bando la awali.'))return;
-  try{await fbDb.runTransaction(async tx=>{const names=['lines','bandos','transactions'],snaps=await Promise.all(names.map(n=>tx.get(dataDocRef(n)))),lines=txItems(snaps[0],[]),bandos=txItems(snaps[1],[]),txns=txItems(snaps[2],[]),original=bandos.find(x=>x.id===bandoId);if(!original)throw new Error('Bando la awali halipo.');if(original.doubleStatus!=='awaiting_confirmation')throw new Error('Mzunguko wa 150 MB haujakamilika au double imeshathibitishwa.');const line=lines.find(x=>x.id===original.lineId);if(!line)throw new Error('Laini haipo.');const amount=Number(original.totalMb)||0;if(amount<=0)throw new Error('Kiasi cha bando la awali si sahihi.');const duplicateId=uid(),now=new Date().toISOString();original.doubleStatus='confirmed';original.doubleConfirmedAt=now;original.doubleBandoId=duplicateId;original.active=bandoMbLeft(original)>0.5;bandos.push({id:duplicateId,lineId:original.lineId,type:original.type,buyPrice:0,totalMb:amount,usedMb:0,protectedMb:0,personalUsedMb:0,doubleOf:bandoId,source:'double',active:true,date:now});if(original.type==='week'){line.mbWeek=(line.mbWeek||0)+amount;line.doubleWeek=true}else{line.mbMonth=(line.mbMonth||0)+amount;line.doubleMonth=true}txns.push({id:uid(),lineId:original.lineId,type:'add',amount:0,source:'double',note:`Double imethibitishwa — ${fmtMB(amount)} (bando ${bandoId})`,date:now});txWriteItems(tx,'lines',lines);txWriteItems(tx,'bandos',bandos);txWriteItems(tx,'transactions',txns);_cache.lines=lines;_cache.bandos=bandos;_cache.transactions=txns});
-    showToast('✓ Double imethibitishwa; MB mpya zimeongezwa kwenye salio la kuuza.','success');updateBandoPreview();renderTransactions();renderAll();renderCycleStats();
-  }catch(e){await initFirebase();showToast('Double haikuongezwa: '+e.message,'error')}
+  list.innerHTML+=`<div style="font-size:.78rem;color:var(--text2);margin-top:.45rem">Hifadhi ya kuuza: Wiki ${fmtMB(lineMbAvailable(lineId,'week'))}${weekReserve?' (MB 160 zimehifadhiwa)':''} · Mwezi ${fmtMB(lineMbAvailable(lineId,'month'))}${monthReserve?' (MB 160 zimehifadhiwa)':''}</div>`;
 }
 
 async function buyBando(){
   if(window._savingPurchase)return;window._savingPurchase=true;
-  try{const lineId=document.getElementById('balanceLine').value,buyPrice=parseFloat(document.getElementById('bandoBuyPrice').value)||0,totalMb=parseFloat(document.getElementById('bandoTotalMb').value)||0,type=currentBandoType,source=currentBalanceSource;if(!lineId)throw new Error('Chagua laini kwanza');if(!buyPrice)throw new Error('Ingiza bei uliyolipa');if(!totalMb)throw new Error('Ingiza MB ulizopewa');if(totalMb<=150)throw new Error('Bando lazima liwe na zaidi ya 150 MB ili kutenga MB zako binafsi.');const bando={id:uid(),lineId,type,buyPrice,totalMb,usedMb:0,protectedMb:150,personalUsedMb:0,doubleStatus:'protected',source,active:true,date:new Date().toISOString()},txn={id:uid(),lineId,type:'add',amount:buyPrice,source,note:`Bando la ${type==='week'?'Wiki':'Mwezi'} — ${fmtMB(totalMb)}`,date:new Date().toISOString()};await fbDb.runTransaction(async tx=>{const refs=['lines','bandos','transactions'].map(dataDocRef),snaps=await Promise.all(refs.map(r=>tx.get(r))),lines=txItems(snaps[0],[]),bandos=txItems(snaps[1],[]),txns=txItems(snaps[2],[]),li=lines.find(x=>x.id===lineId);if(!li)throw new Error('Laini haipo tena.');bandos.push(bando);txns.push(txn);if(type==='week'){li.mbWeek=(li.mbWeek||0)+totalMb;li.doubleWeek=false}else{li.mbMonth=(li.mbMonth||0)+totalMb;li.doubleMonth=false}txWriteItems(tx,'lines',lines);txWriteItems(tx,'bandos',bandos);txWriteItems(tx,'transactions',txns);_cache.lines=lines;_cache.bandos=bandos;_cache.transactions=txns});showToast(`✓ Bando la ${type==='week'?'Wiki':'Mwezi'} (${fmtMB(totalMb)}) limesajiliwa!`,'success');updateBandoPreview();renderTransactions();renderAll();renderCycleStats()}catch(e){await initFirebase();showToast('Ununuzi haujahifadhiwa: '+(e.message||'hakiki mtandao'),'error')}finally{window._savingPurchase=false}
+  try{const lineId=document.getElementById('balanceLine').value,buyPrice=parseFloat(document.getElementById('bandoBuyPrice').value)||0,totalMb=parseFloat(document.getElementById('bandoTotalMb').value)||0,type=currentBandoType,source=currentBalanceSource;if(!lineId)throw new Error('Chagua laini kwanza');if(!buyPrice)throw new Error('Ingiza bei uliyolipa');if(!totalMb)throw new Error('Ingiza MB ulizopewa');if(totalMb<=PERSONAL_MB_RESERVE)throw new Error(`Bando lazima liwe na zaidi ya ${PERSONAL_MB_RESERVE} MB ili kulinda matumizi binafsi.`);const bando={id:uid(),lineId,type,buyPrice,totalMb,usedMb:0,protectedMb:0,personalUsedMb:0,doubleStatus:'manual',source,active:true,date:new Date().toISOString()},txn={id:uid(),lineId,type:'add',amount:buyPrice,source,note:`Bando la ${type==='week'?'Wiki':'Mwezi'} — ${fmtMB(totalMb)}`,date:new Date().toISOString()};await fbDb.runTransaction(async tx=>{const refs=['lines','bandos','transactions'].map(dataDocRef),snaps=await Promise.all(refs.map(r=>tx.get(r))),lines=txItems(snaps[0],[]),bandos=txItems(snaps[1],[]),txns=txItems(snaps[2],[]),li=lines.find(x=>x.id===lineId);if(!li)throw new Error('Laini haipo tena.');bandos.push(bando);txns.push(txn);if(type==='week'){li.mbWeek=(li.mbWeek||0)+totalMb;li.doubleWeek=false}else{li.mbMonth=(li.mbMonth||0)+totalMb;li.doubleMonth=false}txWriteItems(tx,'lines',lines);txWriteItems(tx,'bandos',bandos);txWriteItems(tx,'transactions',txns);_cache.lines=lines;_cache.bandos=bandos;_cache.transactions=txns});showToast(`✓ Bando la ${type==='week'?'Wiki':'Mwezi'} (${fmtMB(totalMb)}) limesajiliwa! Hifadhi ya MB ${PERSONAL_MB_RESERVE} inalindwa.`,'success');updateBandoPreview();renderTransactions();renderAll();renderCycleStats()}catch(e){await initFirebase();showToast('Ununuzi haujahifadhiwa: '+(e.message||'hakiki mtandao'),'error')}finally{window._savingPurchase=false}
 }
 
 // FIFO cost computation — inajumuisha MB za zamani (kabla ya FIFO system)
@@ -888,9 +873,9 @@ function computeFifoCost(lineId,type,sellMb){
   const line = getLines().find(l=>l.id===lineId);
   const realMbTotal = line ? (type==='week'?(line.mbWeek||0):(line.mbMonth||0)) : 0;
 
-  const protectedLeft=bandos.reduce((n,b)=>n+protectedMbLeft(b),0);
-  const saleableReal=Math.max(0,realMbTotal-protectedLeft);
-  if(sellMb > saleableReal) return null; // MB binafsi zilizotengwa haziuzwi
+  const reserve=line&&!lineDoubleStatus(line,type)?Math.min(PERSONAL_MB_RESERVE,Math.max(0,realMbTotal)):0;
+  const saleableReal=Math.max(0,realMbTotal-reserve);
+  if(sellMb > saleableReal+0.001) return null; // Hifadhi ya binafsi haiuzwi
 
   let remaining=sellMb, totalCost=0;
   const used=[];
@@ -926,7 +911,7 @@ function applyFifoSell(lineId,type,sellMb){
     const idx=bandos.findIndex(b=>b.id===bando.id);
     if(idx>=0){
       bandos[idx].usedMb=(bandos[idx].usedMb||0)+mbUsed;
-      if(bandoMbLeft(bandos[idx])<=0.5&&protectedMbLeft(bandos[idx])<=0.5) bandos[idx].active=false;
+      if(bandoMbLeft(bandos[idx])<=0.5) bandos[idx].active=false;
       usedBandos.push({bandoId:bando.id, mbUsed});
     }
   }
@@ -984,6 +969,7 @@ function selectBundleType(type){
   document.querySelectorAll('.type-btn').forEach(b=>b.classList.toggle('active',b.dataset.type===type));
   const currentMb=Number(document.getElementById('sellMbAmount')?.value)||0;
   document.getElementById('sellAmount').value=recommendedSellPrice(type,currentMb)||'';
+  populateLineSelects();
   buildSellGbShortcuts();
   renderSellPriceChoices();
   updateSellSlotInfo();
@@ -1158,11 +1144,12 @@ function updateProfitPreview(){
   const ppCost   = document.getElementById('ppCost');
   const ppRev    = document.getElementById('ppRevenue');
   const ppProfit = document.getElementById('ppProfit');
-  if(ppCost)   ppCost.textContent   = fmt(costShare);
+  const insufficient=!!(lineId&&sellMb&&!fifo);
+  if(ppCost)   ppCost.textContent   = insufficient?'MB haitoshi':fmt(costShare);
   if(ppRev)    ppRev.textContent    = fmt(amount);
   if(ppProfit){
-    ppProfit.textContent  = fmt(profit);
-    ppProfit.style.color  = profit>=0?'var(--success)':'var(--danger)';
+    ppProfit.textContent  = insufficient?'—':fmt(profit);
+    ppProfit.style.color  = insufficient?'var(--danger)':profit>=0?'var(--success)':'var(--danger)';
   }
   updateSellMbStatus();
 }
@@ -1278,6 +1265,7 @@ function selectSellGb(gb, mb, type){
 function onSellMbInput(){
   const mb=Number(document.getElementById('sellMbAmount').value)||0;
   document.getElementById('sellAmount').value=recommendedSellPrice(currentBundleType,mb)||'';
+  populateLineSelects();
   updateProfitPreview();
   updateSellMbStatus();
 }
@@ -1286,20 +1274,24 @@ function updateSellMbStatus(){
   const lineId = document.getElementById('sellLine').value;
   const type   = currentBundleType;
   const box    = document.getElementById('sellMbStatus');
-  if(!lineId){box.style.display='none';return}
+  const guard=document.getElementById('sellStockGuard'),submit=document.getElementById('sellSubmitBtn');
+  if(!lineId){box.style.display='none';if(guard){guard.style.display='none';guard.textContent=''}if(submit)submit.disabled=false;return}
   // Tumia FIFO MB — sio line.mbWeek/mbMonth
   const totalMb = lineMbAvailable(lineId, type);
   const sellMb  = parseFloat(document.getElementById('sellMbAmount').value)||0;
+  const insufficient=sellMb>totalMb+0.001;
   const leftMb  = Math.max(0, totalMb - sellMb);
   const pct     = totalMb > 0 ? Math.min(100,(leftMb/totalMb)*100) : 0;
   const col     = pct>50?'var(--accent)':pct>20?'var(--warning)':'var(--danger)';
   box.style.display='block';
-  document.getElementById('sellLineMbLeft').textContent = fmtMB(leftMb)+' itabaki';
-  document.getElementById('sellLineMbLeft').style.color = col;
+  document.getElementById('sellLineMbLeft').textContent = insufficient?'MB haitoshi':fmtMB(leftMb)+' itabaki';
+  document.getElementById('sellLineMbLeft').style.color = insufficient?'var(--danger)':col;
   document.getElementById('sellLineMbBar').style.width  = pct+'%';
   document.getElementById('sellLineMbBar').style.background = col;
   document.getElementById('sellLineMbTotal').textContent =
     `Jumla ya ${type==='week'?'Wiki':'Mwezi'} (FIFO): ${fmtMB(totalMb)}`;
+  if(guard){guard.style.display=insufficient?'block':'none';guard.textContent=insufficient?`MB haitoshi kwenye laini hii. Hifadhi ya MB ${PERSONAL_MB_RESERVE} inalindwa; laini hii haiwezi kuchaguliwa kwa kiasi hiki.`:''}
+  if(submit)submit.disabled=insufficient;
 }
 
 function updateSellSlotInfo(){
@@ -1325,7 +1317,7 @@ function updateSellSlotInfo(){
 
 async function sellBundle(){
  if(window._savingSale)return;window._savingSale=true;
- try{const lineId=document.getElementById('sellLine').value,sellMb=parseFloat(document.getElementById('sellMbAmount').value)||0,amount=parseFloat(document.getElementById('sellAmount').value),buyer=document.getElementById('sellBuyerPhone').value.trim(),type=currentBundleType;if(!lineId)throw new Error('Chagua laini');if(!sellMb)throw new Error('Ingiza MB unazouza');if(!amount||amount<=0)throw new Error('Ingiza bei ya kuuza');const saleId=uid(),date=new Date().toISOString();let sale;await fbDb.runTransaction(async tx=>{const names=['lines','bandos','slots','sales'],snaps=await Promise.all(names.map(n=>tx.get(dataDocRef(n)))),lines=txItems(snaps[0],[]),bandos=txItems(snaps[1],[]),slots=txItems(snaps[2],[]),sales=txItems(snaps[3],[]),line=lines.find(x=>x.id===lineId);if(!line)throw new Error('Laini haipo tena.');const fifo=txFifoCost(lines,bandos,lineId,type,sellMb);if(!fifo)throw new Error('MB haitoshi tena kwenye laini hii.');txIncrementSlot(slots,lineId,type);txApplyFifo(lines,bandos,lineId,type,sellMb,fifo.usedBandos);sale={id:saleId,lineId,lineName:line.name,linePhone:line.phone,type,costPrice:fifo.totalCost,sellingPrice:amount,priceTier:salePriceTier(type,sellMb,amount),profit:amount-fifo.totalCost,mb:fmtMB(sellMb),sellMb,usedBandos:fifo.usedBandos,buyerPhone:buyer||null,date};sales.push(sale);['lines','bandos','slots','sales'].forEach((n,i)=>txWriteItems(tx,n,[lines,bandos,slots,sales][i]));_cache.lines=lines;_cache.bandos=bandos;_cache.slots=slots;_cache.sales=sales});document.getElementById('sellMbAmount').value='';document.getElementById('sellAmount').value='';document.getElementById('sellBuyerPhone').value='';document.getElementById('sellMbStatus').style.display='none';showToast(`✓ ${sale.mb} imerekodiwa — Bei: ${fmt(amount)}`,'success');const smsOn=document.getElementById('smsToggle')?.checked!==false;if(buyer&&smsOn)openSellSmsModal(buyer,buildSmsMessage(sale.mb,amount),sale.mb,amount);else{renderAll();updateSellSlotInfo();renderTodaySales()}}catch(e){await initFirebase();showToast('Mauzo hayajahifadhiwa: '+(e.message||'hakiki mtandao'),'error')}finally{window._savingSale=false}
+ try{const lineId=document.getElementById('sellLine').value,sellMb=parseFloat(document.getElementById('sellMbAmount').value)||0,amount=parseFloat(document.getElementById('sellAmount').value),buyer=document.getElementById('sellBuyerPhone').value.trim(),type=currentBundleType;if(!lineId)throw new Error('Chagua laini');if(!sellMb)throw new Error('Ingiza MB unazouza');if(!amount||amount<=0)throw new Error('Ingiza bei ya kuuza');const available=lineMbAvailable(lineId,type);if(sellMb>available+0.001)throw new Error(`MB haitoshi. Hifadhi ya MB ${PERSONAL_MB_RESERVE} inalindwa; unaweza kuuza hadi ${fmtMB(available)} tu.`);const saleId=uid(),date=new Date().toISOString();let sale;await fbDb.runTransaction(async tx=>{const names=['lines','bandos','slots','sales'],snaps=await Promise.all(names.map(n=>tx.get(dataDocRef(n)))),lines=txItems(snaps[0],[]),bandos=txItems(snaps[1],[]),slots=txItems(snaps[2],[]),sales=txItems(snaps[3],[]),line=lines.find(x=>x.id===lineId);if(!line)throw new Error('Laini haipo tena.');const fifo=txFifoCost(lines,bandos,lineId,type,sellMb);if(!fifo)throw new Error(`MB haitoshi tena. Hifadhi ya MB ${PERSONAL_MB_RESERVE} inalindwa.`);txIncrementSlot(slots,lineId,type);txApplyFifo(lines,bandos,lineId,type,sellMb,fifo.usedBandos);sale={id:saleId,lineId,lineName:line.name,linePhone:line.phone,type,costPrice:fifo.totalCost,sellingPrice:amount,priceTier:salePriceTier(type,sellMb,amount),profit:amount-fifo.totalCost,mb:fmtMB(sellMb),sellMb,usedBandos:fifo.usedBandos,buyerPhone:buyer||null,date};sales.push(sale);['lines','bandos','slots','sales'].forEach((n,i)=>txWriteItems(tx,n,[lines,bandos,slots,sales][i]));_cache.lines=lines;_cache.bandos=bandos;_cache.slots=slots;_cache.sales=sales});document.getElementById('sellMbAmount').value='';document.getElementById('sellAmount').value='';document.getElementById('sellBuyerPhone').value='';document.getElementById('sellMbStatus').style.display='none';showToast(`✓ ${sale.mb} imerekodiwa — Bei: ${fmt(amount)}`,'success');const smsOn=document.getElementById('smsToggle')?.checked!==false;if(buyer&&smsOn)openSellSmsModal(buyer,buildSmsMessage(sale.mb,amount),sale.mb,amount);else{renderAll();updateSellSlotInfo();renderTodaySales()}}catch(e){await initFirebase();showToast('Mauzo hayajahifadhiwa: '+(e.message||'hakiki mtandao'),'error')}finally{window._savingSale=false}
 }
 
 async function editSalePrice(id){
@@ -1375,11 +1367,12 @@ function buildLineCard(line,showActions){
   const wb=[0,1].map(i=>`<div class="slot-bar${i<wUsed?(wUsed>=MAX_WEEK?' used full':' used'):''}"></div>`).join('');
   const mb=[0,1].map(i=>`<div class="slot-bar${i<mUsed?(mUsed>=MAX_MONTH?' used full':' used'):''}"></div>`).join('');
   // MB status
-  const mbWeek  = line.mbWeek  || 0;
-  const mbMonth = line.mbMonth || 0;
+  const rawMbWeek=Number(line.mbWeek)||0,rawMbMonth=Number(line.mbMonth)||0;
   const weekDoubled=lineDoubleStatus(line,'week'),monthDoubled=lineDoubleStatus(line,'month');
+  const mbWeek=lineMbAvailable(line.id,'week');
+  const mbMonth=lineMbAvailable(line.id,'month');
   const doubleControl=(type,label,doubled)=>showActions
-    ? `<button type="button" class="line-double-status${doubled?' done':''}" aria-pressed="${doubled}" title="Thibitisha double ya ${label.toLowerCase()} na ongeza MB za bando husika" onclick="handleLineDouble('${line.id}','${type}')"><span>${label}</span><span>${doubled?'✓ IMEDOUBLE':findAwaitingDouble(line.id,type)?'＋ ONGEZA DOUBLE':'○ SUBIRI 150 MB'}</span></button>`
+    ? `<button type="button" class="line-double-status${doubled?' done':''}" aria-pressed="${doubled}" title="Badili alama tu; MB haziongezwi kiotomatiki" onclick="handleLineDouble('${line.id}','${type}',this)"><span>${label}</span><span>${doubled?'✓ IMEDOUBLE':'○ BADO'}</span></button>`
     : `<span class="line-double-status readonly${doubled?' done':''}"><span>${label}</span><span>${doubled?'✓ IMEDOUBLE':'○ BADO'}</span></span>`;
   const doubleTracking=`<div class="line-double-grid" aria-label="Hali ya double kwa laini">
     ${doubleControl('week','Wiki',weekDoubled)}
@@ -1391,7 +1384,7 @@ function buildLineCard(line,showActions){
   const mbBar = totalMb > 0 ? `
     <div class="mb-bar-wrap">
       <div style="display:flex;justify-content:space-between;font-size:.75rem;margin-bottom:.25rem">
-        <span style="color:var(--text2)">MB Zilizobaki</span>
+        <span style="color:var(--text2)">MB za kuuza</span>
         <span style="font-weight:700;color:${mbColor==='ok'?'var(--accent)':mbColor==='mid'?'var(--warning)':'var(--danger)'}">${fmtMB(totalMb)}</span>
       </div>
       <div style="display:flex;gap:.35rem;font-size:.7rem;color:var(--text3)">
@@ -1399,7 +1392,9 @@ function buildLineCard(line,showActions){
         ${mbWeek>0&&mbMonth>0?'<span>·</span>':''}
         ${mbMonth>0?`<span>Mwezi: ${fmtMB(mbMonth)}</span>`:''}
       </div>
-    </div>` : `<div style="font-size:.75rem;color:var(--text3);margin-bottom:.5rem">Hakuna MB — ongeza bando</div>`;
+    </div>` : `<div style="font-size:.75rem;color:var(--text3);margin-bottom:.5rem">Hakuna MB za kuuza${rawMbWeek+rawMbMonth>0?' — hifadhi binafsi inalinda salio':' — ongeza bando'}</div>`;
+  const reserveText=`${rawMbWeek>0&&!weekDoubled?`Wiki: ${fmtMB(Math.min(PERSONAL_MB_RESERVE,rawMbWeek))}`:''}${rawMbWeek>0&&!weekDoubled&&rawMbMonth>0&&!monthDoubled?' · ':''}${rawMbMonth>0&&!monthDoubled?`Mwezi: ${fmtMB(Math.min(PERSONAL_MB_RESERVE,rawMbMonth))}`:''}`;
+  const reserveNote=reserveText?`<div style="font-size:.68rem;color:var(--warning);margin:.25rem 0">🔒 Hifadhi ya binafsi: ${reserveText}</div>`:'';
 
   // Device/SIM/Owner badge
   const ownerBadge = line.owner==='worker'
@@ -1436,7 +1431,7 @@ function buildLineCard(line,showActions){
       ${isFull?'<span class="full-badge">FULL</span>':''}
     </div>
     ${expiryHtml}
-    ${mbBar}
+    ${mbBar}${reserveNote}
     ${doubleTracking}
     <div class="slots-row" style="margin-top:.5rem">
       <div class="slot-pill"><div class="slot-pill-label">Wiki</div><div class="slot-pill-val ${wUsed>=MAX_WEEK?'full':'ok'}">${wUsed}/${MAX_WEEK}</div><div class="slot-bars">${wb}</div></div>
@@ -1486,31 +1481,9 @@ function renderDoubleTrackerDashboard(){
   const root=document.getElementById('doubleTrackerDashboard');
   if(!root)return;
   const lines=getLines();
-  const lineById=new Map(lines.map(l=>[l.id,l]));
-  // Onyesha mizunguko mipya yenye 150 MB zilizotengwa au inayosubiri uthibitisho.
-  const cycles=getBandos()
-    .filter(b=>Number(b.protectedMb)>0 && b.doubleStatus!=='confirmed' && (b.active!==false || b.doubleStatus==='awaiting_confirmation'))
-    .sort((a,b)=>new Date(b.date||0)-new Date(a.date||0));
-  root.innerHTML=`<div class="double-tracker-head">
-      <div><div class="double-tracker-title">🔁 DOUBLE TRACKER</div><div class="double-tracker-sub">Fuatilia MB zako 150 za matumizi binafsi na uthibitishe double hapa hapa</div></div>
-      <span class="double-status ${cycles.some(b=>b.doubleStatus==='awaiting_confirmation')?'waiting':'ready'}">${cycles.some(b=>b.doubleStatus==='awaiting_confirmation')?'DOUBLE INASUBIRI UTHIBITISHO':'UFUATILIAJI WA DOUBLE'}</span>
-    </div>` + (cycles.length ? `<div class="double-cycle-list">${cycles.map((b,i)=>{
-      const left=protectedMbLeft(b),used=Math.min(Number(b.personalUsedMb)||0,Number(b.protectedMb)||150),total=Number(b.protectedMb)||150;
-      const pct=total>0?Math.min(100,Math.round(used/total*100)):0;
-      const line=lineById.get(b.lineId),status=b.doubleStatus==='awaiting_confirmation'?'waiting':'ready';
-      const statusText=status==='waiting'?'150 MB ZIMEISHA — SUBIRI DOUBLE':'MATUMIZI BINAFSI';
-      const action=status==='waiting'
-        ? `<button class="btn btn-success" onclick="confirmDouble('${b.id}')">✓ THIBITISHA DOUBLE</button>`
-        : `<button class="btn btn-primary" onclick="recordPersonalUse('${b.id}')">＋ REKODI MATUMIZI YA MB</button>`;
-      return `<article class="double-cycle">
-        <div class="double-cycle-top"><div><div class="double-cycle-name">${line?line.name:'Laini' } · ${b.type==='week'?'Bando la Wiki':'Bando la Mwezi'}</div><div class="double-cycle-meta">Ununuzi: ${fmtDateTime(b.date)} · Bando: ${fmtMB(b.totalMb)}</div></div><span class="double-status ${status}">${statusText}</span></div>
-        <div class="double-cycle-metrics"><div class="double-cycle-metric"><strong>${fmtMB(left)}</strong><span>MB binafsi zilizobaki</span></div><div class="double-cycle-metric"><strong>${fmtMB(used)} / ${fmtMB(total)}</strong><span>MB zilizotumika</span></div></div>
-        <div class="double-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
-        <div style="display:flex;justify-content:space-between;font-size:.72rem;color:var(--text2)"><span>Maendeleo ya matumizi</span><b>${pct}%</b></div>
-        <div class="double-tracker-actions">${action}</div>
-        ${status==='waiting'?'<div class="double-cycle-meta" style="margin-top:.55rem">Bonyeza kuthibitisha baada tu ya kuona mtandao umekupa MB mpya. Kiasi kitakachoongezwa ni sawa na bando hili la awali.</div>':''}
-      </article>`;
-    }).join('')}</div>` : `<div class="double-empty">Hakuna mzunguko wa 150 MB unaosubiri kwa sasa. Ukisajili bando jipya, ufuatiliaji wake utaonekana hapa moja kwa moja.</div>`);
+  const controls=(line,type,label)=>{const doubled=lineDoubleStatus(line,type);return `<button type="button" class="line-double-status${doubled?' done':''}" aria-pressed="${doubled}" title="Badili alama tu; MB haziongezwi kiotomatiki" onclick="handleLineDouble('${line.id}','${type}',this)"><span>${label}</span><span>${doubled?'✓ IMEDOUBLE':'○ BADO'}</span></button>`};
+  root.innerHTML=`<div class="double-tracker-head"><div><div class="double-tracker-title">🔁 DOUBLE TRACKER</div><div class="double-tracker-sub">Alama kwa kila laini. Hifadhi MB 160 za matumizi binafsi; rekebisha salio halisi wewe mwenyewe.</div></div><span class="double-status ready">WIKI NA MWEZI</span></div>`+
+    (lines.length?`<div class="double-cycle-list">${lines.map(line=>`<article class="double-cycle"><div class="double-cycle-top"><div><div class="double-cycle-name">${line.name||'Laini'} · ${line.phone}</div><div class="double-cycle-meta">${line.device||''} ${line.simNo||''}</div></div></div><div class="line-double-grid">${controls(line,'week','Wiki')}${controls(line,'month','Mwezi')}</div></article>`).join('')}</div>`:`<div class="double-empty">Bado hakuna laini zilizosajiliwa.</div>`);
 }
 
 function renderDashboard(){
@@ -1521,8 +1494,8 @@ function renderDashboard(){
   const totalCost=ts.reduce((s,t)=>s+(t.costPrice??0),0);
   const totalProfit=ts.reduce((s,t)=>s+(t.profit??((t.sellingPrice??t.amount??0)-(t.costPrice??0))),0);
   const fullLines=lines.filter(l=>{const sl=getLineSlots(l.id);return sl.weekUsed>=MAX_WEEK&&sl.monthUsed>=MAX_MONTH});
-  const totalMbWeek=lines.reduce((s,l)=>s+(l.mbWeek||0),0);
-  const totalMbMonth=lines.reduce((s,l)=>s+(l.mbMonth||0),0);
+  const totalMbWeek=lines.reduce((s,l)=>s+lineMbAvailable(l.id,'week'),0);
+  const totalMbMonth=lines.reduce((s,l)=>s+lineMbAvailable(l.id,'month'),0);
   // Jumla ya MB/GB zilizopo (bado hazijauzwa) kwenye laini zote — taarifa ya
   // hisa (stock), si faida, hivyo inaonekana hata kama PIN ya faida haijafunguliwa
   const totalMbAvailEl      = document.getElementById('statTotalMbAvailable');
@@ -1571,13 +1544,16 @@ function renderLines(){
 // ---- SELECTS ----
 function populateLineSelects(){
   const lines=getLines();
+  const requested=Number(document.getElementById('sellMbAmount')?.value)||0;
+  const sellOpts=lines.length?lines.map(l=>{const available=lineMbAvailable(l.id,currentBundleType),insufficient=available<=0||(requested>0&&requested>available+0.001);return `<option value="${l.id}"${insufficient?' disabled':''}>${l.name} — ${l.phone}${l.owner==='worker'?' (Assistant)':''}${insufficient?' · MB haitoshi':''}</option>`}).join(''):'';
   const opts=lines.length?lines.map(l=>`<option value="${l.id}">${l.name} — ${l.phone}${l.owner==='worker'?' (Assistant)':''}</option>`).join(''):'';
-  ['sellLine','balanceLine','manualOrderLine'].forEach(id=>{
+  ['balanceLine','manualOrderLine'].forEach(id=>{
     const el=document.getElementById(id);if(!el)return;
     const prev=el.value;
     el.innerHTML='<option value="">-- Chagua laini --</option>'+opts;
     if(prev)el.value=prev;
   });
+  const sell=document.getElementById('sellLine');if(sell){const prev=sell.value;sell.innerHTML='<option value="">-- Chagua laini --</option>'+sellOpts;if(prev)sell.value=prev}
 }
 
 // ---- BALANCE PAGE ----
@@ -1961,6 +1937,7 @@ function closeModal(id){
   document.getElementById(id).classList.remove('open');
   if(id==='modalAddLine'){
     ['editLineId','lineName','linePhone'].forEach(x=>document.getElementById(x).value='');
+    ['lineDoubleWeek','lineDoubleMonth'].forEach(x=>{const el=document.getElementById(x);if(el)el.checked=false});
     const bf=document.getElementById('lineBalance');bf.value='';bf.disabled=false;
     document.getElementById('modalLineTitle').textContent='Ongeza Laini Mpya';
   }
