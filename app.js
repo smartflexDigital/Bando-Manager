@@ -1500,17 +1500,16 @@ function renderDashboardLocked(){
 }
 
 function renderDoubleTrackerDashboard(){
-  const roots=['doubleTrackerDashboard','doubleTrackerPage'].map(id=>document.getElementById(id)).filter(Boolean);
-  if(!roots.length)return;
+  const root=document.getElementById('doubleTrackerPage');
+  if(!root)return;
   const lines=getLines();
   const controls=(line,type,label)=>{const doubled=lineDoubleStatus(line,type);return `<button type="button" class="line-double-status${doubled?' done':''}" aria-pressed="${doubled}" title="Badili alama tu; MB haziongezwi kiotomatiki" onclick="handleLineDouble('${line.id}','${type}',this)"><span>${label}</span><span>${doubled?'✓ IMEDOUBLE':'○ BADO'}</span></button>`};
   const markup=`<div class="double-tracker-head"><div><div class="double-tracker-title">🔁 DOUBLE TRACKER</div><div class="double-tracker-sub">Alama kwa kila laini. Hifadhi MB 160 za matumizi binafsi; rekebisha salio halisi wewe mwenyewe.</div></div><span class="double-status ready">WIKI NA MWEZI</span></div>`+
     (lines.length?`<div class="double-cycle-list">${lines.map(line=>`<article class="double-cycle"><div class="double-cycle-top"><div><div class="double-cycle-name">${line.name||'Laini'} · ${line.phone}</div><div class="double-cycle-meta">${line.device||''} ${line.simNo||''}</div></div></div><div class="line-double-grid">${controls(line,'week','Wiki')}${controls(line,'month','Mwezi')}</div></article>`).join('')}</div>`:`<div class="double-empty">Bado hakuna laini zilizosajiliwa.</div>`);
-  roots.forEach(root=>{root.innerHTML=markup});
+  root.innerHTML=markup;
 }
 
 function renderDashboard(){
-  renderDoubleTrackerDashboard();
   const lines=getLines(),ts=getTodaySales();
   const totalBal=lines.reduce((s,l)=>s+(l.balance||0),0);
   const totalRev=ts.reduce((s,t)=>s+(t.sellingPrice??t.amount??0),0);
@@ -3584,6 +3583,9 @@ document.addEventListener('DOMContentLoaded',()=>{
   let collapsed=false;
   try{collapsed=localStorage.getItem('bm_sidebar_collapsed')==='true'}catch(_e){}
   setSidebarCollapsed(collapsed);
+  document.getElementById('sidebarToggle')?.addEventListener('click',toggleSidebar);
+  document.getElementById('mobileSidebarToggle')?.addEventListener('click',toggleSidebar);
+  document.getElementById('mobileSidebarBackdrop')?.addEventListener('click',closeMobileSidebar);
   document.addEventListener('keydown',event=>{if(event.key==='Escape')closeMobileSidebar()});
 });
 
@@ -3632,7 +3634,7 @@ document.querySelectorAll('.nav-btn').forEach(btn=>btn.addEventListener('click',
 document.getElementById('balanceLine').addEventListener('change',updateBalancePreview);
 
 // ---- RENDER ALL ----
-function renderAll(){populateLineSelects();renderDashboard();renderLines();renderLoansDashSummary()}
+function renderAll(){populateLineSelects();renderDashboard();renderDoubleTrackerDashboard();renderLines();renderLoansDashSummary()}
 
 // ---- TOPBAR DATE ----
 function setTopbarDate(){

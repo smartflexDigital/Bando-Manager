@@ -51,7 +51,7 @@
 
 <div class="layout">
   <nav class="sidebar">
-    <button class="sidebar-toggle" id="sidebarToggle" type="button" onclick="toggleSidebar()" aria-label="Funga sidebar" aria-expanded="true" title="Funga sidebar"><span class="sidebar-toggle-dots" aria-hidden="true">⋮</span><span class="sidebar-toggle-label">Funga menyu</span></button>
+    <button class="sidebar-toggle" id="sidebarToggle" type="button" aria-label="Funga sidebar" aria-expanded="true" title="Funga sidebar"><span class="sidebar-toggle-dots" aria-hidden="true">⋮</span><span class="sidebar-toggle-label">Funga menyu</span></button>
     <button class="nav-btn active" data-page="dashboard"><span class="nav-icon">🏠</span><span>Dashibodi</span></button>
     <button class="nav-btn" data-page="doubleTracker"><span class="nav-icon">🔁</span><span>Double Tracker</span></button>
     <button class="nav-btn" data-page="finder" style="background:rgba(0,196,167,.08);border-left:3px solid var(--accent)"><span class="nav-icon">🎯</span><span>Pata Laini</span></button>
@@ -66,8 +66,8 @@
     <button class="nav-btn" data-page="loans"><span class="nav-icon">🤝</span><span>Mikopo</span></button>
     <button class="nav-btn" data-page="settings"><span class="nav-icon">⚙️</span><span>Mipangilio</span></button>
   </nav>
-  <button class="mobile-sidebar-backdrop" id="mobileSidebarBackdrop" type="button" onclick="closeMobileSidebar()" aria-label="Funga menyu"></button>
-  <button class="mobile-sidebar-toggle" id="mobileSidebarToggle" type="button" onclick="toggleSidebar()" aria-label="Fungua menyu" aria-expanded="false" title="Fungua menyu">⋮</button>
+  <button class="mobile-sidebar-backdrop" id="mobileSidebarBackdrop" type="button" aria-label="Funga menyu"></button>
+  <button class="mobile-sidebar-toggle" id="mobileSidebarToggle" type="button" aria-label="Fungua menyu" aria-expanded="false" title="Fungua menyu">⋮</button>
 
   <main class="content">
 
@@ -81,9 +81,6 @@
           </button>
         </div>
       </div>
-
-      <!-- DOUBLE TRACKER: sehemu kuu inayoonekana moja kwa moja kwenye Dashboard -->
-      <section id="doubleTrackerDashboard" class="double-tracker" aria-live="polite"></section>
 
       <!-- JUMLA YA MB/GB ZILIZOPO — LAINI ZILIZOPO (inaonekana hata bila PIN, si taarifa ya faida) -->
       <div style="background:var(--bg2);border:1px solid var(--border);border-radius:var(--card-r);padding:1rem 1.25rem;margin-bottom:1.5rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.75rem">
