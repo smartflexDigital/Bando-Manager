@@ -51,7 +51,9 @@
 
 <div class="layout">
   <nav class="sidebar">
+    <button class="sidebar-toggle" id="sidebarToggle" type="button" onclick="toggleSidebar()" aria-label="Funga sidebar" aria-expanded="true" title="Funga sidebar"><span class="sidebar-toggle-dots" aria-hidden="true">⋮</span><span class="sidebar-toggle-label">Funga menyu</span></button>
     <button class="nav-btn active" data-page="dashboard"><span class="nav-icon">🏠</span><span>Dashibodi</span></button>
+    <button class="nav-btn" data-page="doubleTracker"><span class="nav-icon">🔁</span><span>Double Tracker</span></button>
     <button class="nav-btn" data-page="finder" style="background:rgba(0,196,167,.08);border-left:3px solid var(--accent)"><span class="nav-icon">🎯</span><span>Pata Laini</span></button>
     <button class="nav-btn" data-page="orders"><span class="nav-icon">📋</span><span>Orders <span id="ordersNavBadge" style="display:none;background:var(--danger);color:#fff;font-size:.6rem;font-weight:700;padding:.1rem .35rem;border-radius:10px;margin-left:.2rem">0</span></span></button>
     <button class="nav-btn" data-page="customers"><span class="nav-icon">👥</span><span>Wateja</span></button>
@@ -64,6 +66,8 @@
     <button class="nav-btn" data-page="loans"><span class="nav-icon">🤝</span><span>Mikopo</span></button>
     <button class="nav-btn" data-page="settings"><span class="nav-icon">⚙️</span><span>Mipangilio</span></button>
   </nav>
+  <button class="mobile-sidebar-backdrop" id="mobileSidebarBackdrop" type="button" onclick="closeMobileSidebar()" aria-label="Funga menyu"></button>
+  <button class="mobile-sidebar-toggle" id="mobileSidebarToggle" type="button" onclick="toggleSidebar()" aria-label="Fungua menyu" aria-expanded="false" title="Fungua menyu">⋮</button>
 
   <main class="content">
 
@@ -126,6 +130,15 @@
         <div class="section-title">Hali ya Laini Leo</div>
         <div class="lines-grid" id="dashboardLines"></div>
       </div>
+    </section>
+
+    <!-- DOUBLE TRACKER PAGE -->
+    <section class="page" id="page-doubleTracker">
+      <div class="page-header">
+        <h1>🔁 Double Tracker</h1>
+        <p class="page-sub">Angalia na uweke alama ya hali ya double ya Wiki na Mwezi kwa kila laini.</p>
+      </div>
+      <section id="doubleTrackerPage" class="double-tracker" aria-live="polite"></section>
     </section>
 
     <!-- WATEJA -->
@@ -436,6 +449,7 @@
             <button type="button" class="type-btn active" data-btype="week" onclick="selectBandoType('week')">📅 Wiki (2 wiki)</button>
             <button type="button" class="type-btn" data-btype="month" onclick="selectBandoType('month')">🗓️ Mwezi (1 mwezi)</button>
           </div>
+          <small style="color:var(--text2)">Unaponunua bando jipya, mzunguko wa aina hiyo huanza upya na Double Tracker huonyesha “BADO haijadouble”.</small>
         </div>
 
         <div class="form-row">
@@ -444,9 +458,9 @@
             <input type="number" id="bandoBuyPrice" placeholder="Weka bei uliyolipia" min="0" oninput="markPurchaseTierCustom('bandoPurchaseTier')"/>
           </div>
           <div class="form-group">
-            <label>MB Ulizopewa</label>
-            <input type="number" id="bandoTotalMb" placeholder="Weka MB ulizopewa" min="161" oninput="markPurchaseTierCustom('bandoPurchaseTier')"/>
-            <small style="color:var(--text2)">MB 160 zinalindwa kwa matumizi binafsi; hazitaingia kwenye MB za kuuza.</small>
+            <label>Jumla ya MB Baada ya Double</label>
+            <input type="number" id="bandoTotalMb" placeholder="Weka MB zote baada ya double" min="161" oninput="markPurchaseTierCustom('bandoPurchaseTier')"/>
+            <small style="color:var(--text2)">Weka salio lote baada ya double; gharama kwa MB huhesabiwa kwa jumla hii. MB 160 zinalindwa kwa matumizi binafsi.</small>
           </div>
         </div>
         <div class="form-group">
