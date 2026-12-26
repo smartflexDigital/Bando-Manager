@@ -1344,12 +1344,15 @@ function deleteSale(id){
 function getTodaySales(){
   const today=todayStr();return getSales().filter(s=>dateKeyLocal(s.date)===today);
 }
+function saleRevenueValue(sale){const value=Number(sale?.sellingPrice??sale?.amount??0);return Number.isFinite(value)?value:0}
+function saleCostValue(sale){const value=Number(sale?.costPrice??sale?.cost??sale?.costShare??0);return Number.isFinite(value)?value:0}
+function saleProfitValue(sale){const value=sale?.profit;if(value!==undefined&&value!==null&&Number.isFinite(Number(value)))return Number(value);return saleRevenueValue(sale)-saleCostValue(sale)}
 function renderTodaySales(){
   const el=document.getElementById('todaySalesList');if(!el)return;
   const list=getTodaySales().slice().reverse();
   if(!list.length){el.innerHTML='<div class="empty-state">Hakuna mauzo leo bado.</div>';return}
   el.innerHTML=list.map(s=>{
-    const rev=s.sellingPrice??s.amount??0,cost=s.costPrice??0,profit=s.profit??(rev-cost);
+    const rev=saleRevenueValue(s),cost=saleCostValue(s),profit=saleProfitValue(s);
     const buyerTag = s.buyerPhone
       ? `<span onclick="showCustomerHistory('${s.buyerPhone}')"
           style="color:var(--accent);cursor:pointer;text-decoration:underline;font-size:.78rem"
@@ -1477,9 +1480,9 @@ function renderDashboardLocked(){
 function renderDashboard(){
   const lines=getLines(),ts=getTodaySales();
   const totalBal=lines.reduce((s,l)=>s+(l.balance||0),0);
-  const totalRev=ts.reduce((s,t)=>s+(t.sellingPrice??t.amount??0),0);
-  const totalCost=ts.reduce((s,t)=>s+(t.costPrice??0),0);
-  const totalProfit=ts.reduce((s,t)=>s+(t.profit??((t.sellingPrice??t.amount??0)-(t.costPrice??0))),0);
+  const totalRev=ts.reduce((s,t)=>s+(saleRevenueValue(t)),0);
+  const totalCost=ts.reduce((s,t)=>s+(saleCostValue(t)),0);
+  const totalProfit=ts.reduce((s,t)=>s+(saleProfitValue(t)),0);
   const fullLines=lines.filter(l=>{const sl=getLineSlots(l.id);return sl.weekUsed>=MAX_WEEK&&sl.monthUsed>=MAX_MONTH});
   const totalMbWeek=lines.reduce((s,l)=>s+lineMbAvailable(l.id,'week'),0);
   const totalMbMonth=lines.reduce((s,l)=>s+lineMbAvailable(l.id,'month'),0);
@@ -1511,10 +1514,6 @@ function renderDashboard(){
   if(gbAllEl)   gbAllEl.textContent   = fmtGb(allMb);
   if(mbTodayEl) mbTodayEl.textContent = Math.round(todayMb)+' MB leo';
   if(mbAllEl)   mbAllEl.textContent   = Math.round(allMb)+' MB jumla';
-  const ap=document.getElementById('statAllTimeProfit');
-  const ar=document.getElementById('statAllTimeReinvest');
-  if(ap){ap.textContent=fmtMB(totalMbWeek+totalMbMonth);ap.style.fontSize='1.1rem';}
-  if(ar) ar.textContent=`Wiki: ${fmtMB(totalMbWeek)} · Mwezi: ${fmtMB(totalMbMonth)}`;
   const grid=document.getElementById('dashboardLines');
   if(grid) grid.innerHTML=lines.length?lines.map(l=>buildLineCard(l,false)).join(''):'<div class="empty-state">Bado haujasajili laini. Nenda kwenye "Laini" kuanza.</div>';
   renderDashboardLocked();
@@ -1565,7 +1564,7 @@ function previewNewBalance(){
 function renderCycleStats(){
   const allSales = getSales();
   const allTxns  = getTransactions();
-  const totalProfit   = allSales.reduce((s,x)=>s+(x.profit??((x.sellingPrice??x.amount??0)-(x.costPrice??0))),0);
+  const totalProfit   = allSales.reduce((s,x)=>s+(saleProfitValue(x)),0);
   const reinvested    = allTxns.filter(t=>t.source==='faida').reduce((s,t)=>s+t.amount,0);
   const external      = allTxns.filter(t=>t.source==='nje'||!t.source).reduce((s,t)=>s+t.amount,0);
   const remaining     = Math.max(0, totalProfit - reinvested);
@@ -1682,7 +1681,7 @@ function getProfitByDay(sales){
   const map={};
   sales.forEach(s=>{
     const day=dateKeyLocal(s.date);
-    const p=s.profit??((s.sellingPrice??s.amount??0)-(s.costPrice??0));
+    const p=saleProfitValue(s);
     map[day]=(map[day]||0)+p;
   });
   return map;
@@ -1836,13 +1835,13 @@ function showMoreReportSales(){_reportSalesLimit+=100;renderReports()}
 function renderReports(){
   const sales=getFilteredSales(),lines=getLines(),salesByLine=new Map();
   for(const sale of sales){if(!salesByLine.has(sale.lineId))salesByLine.set(sale.lineId,[]);salesByLine.get(sale.lineId).push(sale)}
-  const totalRev=sales.reduce((s,x)=>s+(x.sellingPrice??x.amount??0),0);
-  const totalCost=sales.reduce((s,x)=>s+(x.costPrice??0),0);
-  const totalProfit=sales.reduce((s,x)=>s+(x.profit??((x.sellingPrice??x.amount??0)-(x.costPrice??0))),0);
+  const totalRev=sales.reduce((s,x)=>s+(saleRevenueValue(x)),0);
+  const totalCost=sales.reduce((s,x)=>s+(saleCostValue(x)),0);
+  const totalProfit=sales.reduce((s,x)=>s+(saleProfitValue(x)),0);
   const margin=totalRev>0?((totalProfit/totalRev)*100).toFixed(1):0;
   const weekS=sales.filter(s=>s.type==='week'),monS=sales.filter(s=>s.type==='month');
-  const wProfit=weekS.reduce((s,x)=>s+(x.profit??((x.sellingPrice??x.amount??0)-(x.costPrice??0))),0);
-  const mProfit=monS.reduce((s,x)=>s+(x.profit??((x.sellingPrice??x.amount??0)-(x.costPrice??0))),0);
+  const wProfit=weekS.reduce((s,x)=>s+(saleProfitValue(x)),0);
+  const mProfit=monS.reduce((s,x)=>s+(saleProfitValue(x)),0);
   document.getElementById('rptTotalSales').textContent=fmt(totalRev);
   document.getElementById('rptSalesCount').textContent=sales.length+' rekodi';
   document.getElementById('rptTotalCost').textContent=fmt(totalCost);
@@ -1864,9 +1863,9 @@ function renderReports(){
   const perLineEl=document.getElementById('reportPerLine');
   perLineEl.innerHTML=!lines.length?'<div class="empty-state">Hakuna laini.</div>':lines.map(l=>{
     const ls=salesByLine.get(l.id)||[];
-    const lRev=ls.reduce((s,x)=>s+(x.sellingPrice??x.amount??0),0);
-    const lCost=ls.reduce((s,x)=>s+(x.costPrice??0),0);
-    const lProfit=ls.reduce((s,x)=>s+(x.profit??((x.sellingPrice??x.amount??0)-(x.costPrice??0))),0);
+    const lRev=ls.reduce((s,x)=>s+(saleRevenueValue(x)),0);
+    const lCost=ls.reduce((s,x)=>s+(saleCostValue(x)),0);
+    const lProfit=ls.reduce((s,x)=>s+(saleProfitValue(x)),0);
     const lMargin=lRev>0?((lProfit/lRev)*100).toFixed(1):0;
     return`<div class="report-line-card">
       <div class="rlc-header">
@@ -1899,7 +1898,7 @@ function renderReports(){
     if(!sales.length){salesListEl.innerHTML='<div class="empty-state">Hakuna mauzo kwa kipindi hiki.</div>';return}
     const visible=sales.slice(-_reportSalesLimit).reverse();
     salesListEl.innerHTML=visible.map(s=>{
-      const rev=s.sellingPrice??s.amount??0,cost=s.costPrice??0,profit=s.profit??(rev-cost);
+      const rev=saleRevenueValue(s),cost=saleCostValue(s),profit=saleProfitValue(s);
       const dateStr=fmtDateTime(s.date);
       return`<div class="list-item">
         <div class="list-item-left">
@@ -2130,8 +2129,8 @@ function renderCalcRecords(){
 function showCustomerHistory(phone){
   const all     = getSales();
   const sales   = all.filter(s=>s.buyerPhone===phone).sort((a,b)=>new Date(b.date)-new Date(a.date));
-  const total   = sales.reduce((s,t)=>s+(t.sellingPrice??t.amount??0),0);
-  const profit  = sales.reduce((s,t)=>s+(t.profit??((t.sellingPrice??t.amount??0)-(t.costPrice??0))),0);
+  const total   = sales.reduce((s,t)=>s+(saleRevenueValue(t)),0);
+  const profit  = sales.reduce((s,t)=>s+(saleProfitValue(t)),0);
   const last    = sales[0] ? fmtDateTime(sales[0].date) : '—';
   const el      = document.getElementById('customerHistoryContent');
   el.innerHTML  = `
@@ -2145,7 +2144,7 @@ function showCustomerHistory(phone){
       <div style="font-size:.75rem;color:var(--text3);margin-top:.5rem;text-align:center">Mwisho: ${last}</div>
     </div>
     ${sales.length ? sales.map(s=>{
-      const rev=s.sellingPrice??s.amount??0;
+      const rev=saleRevenueValue(s);
       return`<div class="list-item" style="margin-bottom:.5rem">
         <div class="list-item-left">
           <div class="li-title">${s.mb||s.type} · ${s.lineName||'—'}</div>
@@ -2646,12 +2645,21 @@ function scheduleDailyReport(){
 async function sendDailyReportSms(){
   const bossPhone = localStorage.getItem('bm_boss_phone');
   if(!bossPhone) return;
+  let latestSales;
+  try{
+    latestSales=await loadDocFromFirestore('sales',[]);
+    if(!Array.isArray(latestSales))throw new Error('Hati ya mauzo si orodha sahihi.');
+    _cache.sales=latestSales;
+  }catch(error){
+    console.error('Daily report skipped because sales could not be refreshed:',error);
+    return;
+  }
   const sales   = getTodaySales();
-  const revenue = sales.reduce((s,t)=>s+(t.sellingPrice??t.amount??0),0);
-  const profit  = sales.reduce((s,t)=>s+(t.profit??((t.sellingPrice??t.amount??0)-(t.costPrice??0))),0);
+  const revenue = sales.reduce((s,t)=>s+saleRevenueValue(t),0);
+  const cost    = sales.reduce((s,t)=>s+saleCostValue(t),0);
+  const profit  = sales.reduce((s,t)=>s+saleProfitValue(t),0);
   const count   = sales.length;
-  // Namba halisi — siri iko kwenye majina ya fields tu
-  const msg = `[SYS::${todayStr()}] PKT_RECV:${count} | FLUX:${Math.round(revenue)} | NET:${Math.round(profit)} | STATUS:${profit>0?'GREEN':'RED'} | EOF`;
+  const msg = `[SYS::${todayStr()}] PKT_RECV:${count} | FLUX:${Math.round(revenue)} | COST:${Math.round(cost)} | NET:${Math.round(profit)} | STATUS:${profit>0?'GREEN':'RED'} | EOF`;
   let phone = bossPhone.replace(/\s+/g,'');
   if(phone.startsWith('0')) phone = '255'+phone.slice(1);
   if(phone.startsWith('+')) phone = phone.slice(1);
@@ -2838,7 +2846,7 @@ function viewCustomer(phone){
     </div>
     <div class="section-title">Historia ya Mauzo</div>
     ${sales.length ? sales.map(s=>{
-      const rev=s.sellingPrice??s.amount??0;
+      const rev=saleRevenueValue(s);
       return`<div class="list-item" style="margin-bottom:.5rem">
         <div class="list-item-left">
           <div class="li-title">${s.mb||'—'} · ${s.lineName||'—'}</div>
